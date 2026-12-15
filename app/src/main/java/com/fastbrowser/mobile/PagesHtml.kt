@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 object PagesHtml {
     fun renderHomeHtml(cfg: BrowserConfig, wallpaperData: String, blockedCount: Int): String {
-        val shieldState = if (cfg.shieldEnabled) "Р’РљР›" else "Р’Р«РљР›"
+        val shieldState = if (cfg.shieldEnabled) "ВКЛ" else "ВЫКЛ"
         return HOME_HTML
             .replace("__ACCENT__", cfg.accentColor)
             .replace("__BG_COLOR__", cfg.theme.bgColor)
@@ -45,7 +45,7 @@ object PagesHtml {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>РќРѕРІР°СЏ РІРєР»Р°РґРєР°</title>
+<title>Новая вкладка</title>
 <style>
   :root {
     --accent: __ACCENT__;
@@ -190,17 +190,17 @@ object PagesHtml {
   <div id="wp-overlay"></div>
 
   <div class="clock" id="clock">00:00</div>
-  <div class="shield-pill">Shield: <span>__SHIELD_STATE__</span> В· Р—Р°Р±Р»РѕРєРёСЂРѕРІР°РЅРѕ: <span>__BLOCKED_COUNT__</span></div>
+  <div class="shield-pill">Shield: <span>__SHIELD_STATE__</span> · Заблокировано: <span>__BLOCKED_COUNT__</span></div>
 
   <form class="search-box" id="home-search">
     <select id="engine-select">
       <option value="brave">Brave</option>
       <option value="duckduckgo">DDG</option>
       <option value="google">Google</option>
-      <option value="yandex">РЇРЅРґРµРєСЃ</option>
+      <option value="yandex">Яндекс</option>
     </select>
-    <input id="query-input" type="text" placeholder="РџРѕРёСЃРє РёР»Рё Р°РґСЂРµСЃ СЃР°Р№С‚Р°..." autocomplete="off" />
-    <button type="submit">РќР°Р№С‚Рё</button>
+    <input id="query-input" type="text" placeholder="Поиск или адрес сайта..." autocomplete="off" />
+    <button type="submit">Найти</button>
   </form>
 
   <div class="grid" id="bookmarks-grid"></div>
@@ -296,7 +296,7 @@ object PagesHtml {
 
     const addCard = document.createElement('div');
     addCard.className = 'card card-add';
-    addCard.innerHTML = '<div class="avatar" style="background:rgba(255,255,255,0.06);color:#9ca3af;">+</div><div class="card-title">Р”РѕР±Р°РІРёС‚СЊ</div>';
+    addCard.innerHTML = '<div class="avatar" style="background:rgba(255,255,255,0.06);color:#9ca3af;">+</div><div class="card-title">Добавить</div>';
     addCard.addEventListener('click', function() { send('open_settings', { section: 'bookmarks' }); });
     grid.appendChild(addCard);
   </script>
@@ -308,7 +308,7 @@ object PagesHtml {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>РќР°СЃС‚СЂРѕР№РєРё</title>
+<title>Настройки</title>
 <style>
   :root {
     --accent: __ACCENT__;
@@ -422,94 +422,94 @@ object PagesHtml {
 <style id="user-css">__CUSTOM_CSS__</style>
 </head>
 <body>
-  <div class="top-title">РќР°СЃС‚СЂРѕР№РєРё</div>
+  <div class="top-title">Настройки</div>
   <div class="tabs">
-    <button class="tab-btn" data-tab="appearance">Р’РЅРµС€РЅРёР№ РІРёРґ</button>
-    <button class="tab-btn" data-tab="bookmarks">Р—Р°РєР»Р°РґРєРё Рё РїРѕРёСЃРє</button>
-    <button class="tab-btn" data-tab="privacy">Р—Р°С‰РёС‚Р° Рё СЃРёСЃС‚РµРјР°</button>
+    <button class="tab-btn" data-tab="appearance">Внешний вид</button>
+    <button class="tab-btn" data-tab="bookmarks">Закладки и поиск</button>
+    <button class="tab-btn" data-tab="privacy">Защита и система</button>
   </div>
 
   <div class="pane" id="pane-appearance">
     <div class="card">
-      <div class="card-title">Р¦РІРµС‚Р° (Р¶РёРІРѕР№ РїСЂРµРґРїСЂРѕСЃРјРѕС‚СЂ)</div>
+      <div class="card-title">Цвета (живой предпросмотр)</div>
       <div class="swatches" id="swatches"></div>
       <input id="th-accent-hex" type="text" maxlength="7" placeholder="#06b6d4" />
       <div class="color-grid">
-        <label class="color-item"><span>РђРєС†РµРЅС‚</span><input id="th-accent" type="color" /></label>
-        <label class="color-item"><span>Р¤РѕРЅ</span><input id="th-bg" type="color" /></label>
-        <label class="color-item"><span>РџР°РЅРµР»Рё</span><input id="th-panel" type="color" /></label>
-        <label class="color-item"><span>РўРµРєСЃС‚</span><input id="th-text" type="color" /></label>
+        <label class="color-item"><span>Акцент</span><input id="th-accent" type="color" /></label>
+        <label class="color-item"><span>Фон</span><input id="th-bg" type="color" /></label>
+        <label class="color-item"><span>Панели</span><input id="th-panel" type="color" /></label>
+        <label class="color-item"><span>Текст</span><input id="th-text" type="color" /></label>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">РћР±РѕРё СЃС‚Р°СЂС‚РѕРІРѕР№</div>
+      <div class="card-title">Обои стартовой</div>
       <select id="th-wp-mode">
-        <option value="gradient">Р“СЂР°РґРёРµРЅС‚</option>
-        <option value="url">РџРѕ СЃСЃС‹Р»РєРµ (URL)</option>
-        <option value="file">РР· РіР°Р»РµСЂРµРё С‚РµР»РµС„РѕРЅР°</option>
+        <option value="gradient">Градиент</option>
+        <option value="url">По ссылке (URL)</option>
+        <option value="file">Из галереи телефона</option>
       </select>
-      <input id="th-wp-url" type="text" placeholder="https://... (РєР°СЂС‚РёРЅРєР° РёР»Рё GIF)" style="display:none;" />
-      <button type="button" id="th-wp-pick" class="btn" style="display:none;">Р’С‹Р±СЂР°С‚СЊ РєР°СЂС‚РёРЅРєСѓ РёР· РіР°Р»РµСЂРµРё</button>
+      <input id="th-wp-url" type="text" placeholder="https://... (картинка или GIF)" style="display:none;" />
+      <button type="button" id="th-wp-pick" class="btn" style="display:none;">Выбрать картинку из галереи</button>
       <div class="slider-row">
-        <div class="slider-head"><span>Р—Р°С‚РµРјРЅРµРЅРёРµ РѕР±РѕРµРІ</span><span class="slider-val" id="v-dim">45%</span></div>
+        <div class="slider-head"><span>Затемнение обоев</span><span class="slider-val" id="v-dim">45%</span></div>
         <input id="th-dim" type="range" min="0" max="90" />
       </div>
       <div class="slider-row">
-        <div class="slider-head"><span>Р Р°Р·РјС‹С‚РёРµ РѕР±РѕРµРІ</span><span class="slider-val" id="v-blur">0px</span></div>
+        <div class="slider-head"><span>Размытие обоев</span><span class="slider-val" id="v-blur">0px</span></div>
         <input id="th-blur" type="range" min="0" max="24" />
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">РЁСЂРёС„С‚, С‡Р°СЃС‹ Рё С„РѕСЂРјР°</div>
+      <div class="card-title">Шрифт, часы и форма</div>
       <select id="th-font">
-        <option value="system-ui, -apple-system, sans-serif">РЎРёСЃС‚РµРјРЅС‹Р№</option>
-        <option value="monospace">РњРѕРЅРѕС€РёСЂРёРЅРЅС‹Р№</option>
-        <option value="serif">РЎ Р·Р°СЃРµС‡РєР°РјРё (Serif)</option>
-        <option value="sans-serif-condensed">РЈР·РєРёР№ (Condensed)</option>
+        <option value="system-ui, -apple-system, sans-serif">Системный</option>
+        <option value="monospace">Моноширинный</option>
+        <option value="serif">С засечками (Serif)</option>
+        <option value="sans-serif-condensed">Узкий (Condensed)</option>
       </select>
       <select id="th-clock">
-        <option value="standard">Р§Р°СЃС‹ Р§Р§:РњРњ</option>
-        <option value="seconds">Р§Р°СЃС‹ Р§Р§:РњРњ:РЎРЎ</option>
-        <option value="hidden">РЎРєСЂС‹С‚СЊ С‡Р°СЃС‹</option>
+        <option value="standard">Часы ЧЧ:ММ</option>
+        <option value="seconds">Часы ЧЧ:ММ:СС</option>
+        <option value="hidden">Скрыть часы</option>
       </select>
       <div class="slider-row">
-        <div class="slider-head"><span>Р Р°Р·РјРµСЂ С‚РµРєСЃС‚Р°</span><span class="slider-val" id="v-fs">14px</span></div>
+        <div class="slider-head"><span>Размер текста</span><span class="slider-val" id="v-fs">14px</span></div>
         <input id="th-fs" type="range" min="11" max="20" />
       </div>
       <div class="slider-row">
-        <div class="slider-head"><span>РЎРєСЂСѓРіР»РµРЅРёРµ СѓРіР»РѕРІ</span><span class="slider-val" id="v-rad">12px</span></div>
+        <div class="slider-head"><span>Скругление углов</span><span class="slider-val" id="v-rad">12px</span></div>
         <input id="th-rad" type="range" min="0" max="24" />
       </div>
       <div class="slider-row">
-        <div class="slider-head"><span>РќРµРїСЂРѕР·СЂР°С‡РЅРѕСЃС‚СЊ РїР°РЅРµР»РµР№</span><span class="slider-val" id="v-op">92%</span></div>
+        <div class="slider-head"><span>Непрозрачность панелей</span><span class="slider-val" id="v-op">92%</span></div>
         <input id="th-op" type="range" min="25" max="100" />
       </div>
-      <textarea id="th-css" placeholder="РЎРІРѕР№ CSS (РЅРµРѕР±СЏР·Р°С‚РµР»СЊРЅРѕ)..."></textarea>
+      <textarea id="th-css" placeholder="Свой CSS (необязательно)..."></textarea>
       <div class="row">
-        <button type="button" id="save-theme-btn" class="btn btn-primary" style="flex:1;">РЎРѕС…СЂР°РЅРёС‚СЊ С‚РµРјСѓ</button>
-        <button type="button" id="reset-theme-btn" class="btn btn-danger">РЎР±СЂРѕСЃ</button>
+        <button type="button" id="save-theme-btn" class="btn btn-primary" style="flex:1;">Сохранить тему</button>
+        <button type="button" id="reset-theme-btn" class="btn btn-danger">Сброс</button>
       </div>
     </div>
   </div>
 
   <div class="pane" id="pane-bookmarks">
     <div class="card">
-      <div class="card-title">РџРѕРёСЃРєРѕРІР°СЏ СЃРёСЃС‚РµРјР°</div>
+      <div class="card-title">Поисковая система</div>
       <select id="engine-select">
         <option value="brave">Brave Search</option>
         <option value="duckduckgo">DuckDuckGo</option>
         <option value="google">Google</option>
-        <option value="yandex">РЇРЅРґРµРєСЃ</option>
+        <option value="yandex">Яндекс</option>
       </select>
     </div>
     <div class="card">
-      <div class="card-title">Р—Р°РєР»Р°РґРєРё</div>
+      <div class="card-title">Закладки</div>
       <form id="add-bm-form" style="display:flex;flex-direction:column;gap:8px;">
-        <input id="bm-title" type="text" placeholder="РќР°Р·РІР°РЅРёРµ" required />
-        <input id="bm-url" type="text" placeholder="РђРґСЂРµСЃ (РЅР°РїСЂРёРјРµСЂ, habr.com)" required />
-        <button type="submit" class="btn btn-primary">+ Р”РѕР±Р°РІРёС‚СЊ Р·Р°РєР»Р°РґРєСѓ</button>
+        <input id="bm-title" type="text" placeholder="Название" required />
+        <input id="bm-url" type="text" placeholder="Адрес (например, habr.com)" required />
+        <button type="submit" class="btn btn-primary">+ Добавить закладку</button>
       </form>
       <div id="bm-list" style="display:flex;flex-direction:column;gap:6px;"></div>
     </div>
@@ -517,18 +517,18 @@ object PagesHtml {
 
   <div class="pane" id="pane-privacy">
     <div class="card">
-      <div class="card-title">РЎРёСЃС‚РµРјР° Рё Р±РµР·РѕРїР°СЃРЅРѕСЃС‚СЊ</div>
-      <button type="button" id="default-browser-btn" class="btn btn-primary">РЎРґРµР»Р°С‚СЊ Р±СЂР°СѓР·РµСЂРѕРј РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ</button>
+      <div class="card-title">Система и безопасность</div>
+      <button type="button" id="default-browser-btn" class="btn btn-primary">Сделать браузером по умолчанию</button>
       <button type="button" id="shield-toggle-btn" class="btn"></button>
       <button type="button" id="https-toggle-btn" class="btn"></button>
       <button type="button" id="screen-toggle-btn" class="btn"></button>
     </div>
     <div class="card">
-      <div class="card-title">РљСЂРёРїС‚РѕРіСЂР°С„РёСЏ Рё С†РµР»РѕСЃС‚РЅРѕСЃС‚СЊ</div>
+      <div class="card-title">Криптография и целостность</div>
       <div style="font-size:12px;color:#9ca3af;line-height:1.6;">
-        РҐСЂР°РЅРёР»РёС‰Рµ: <strong style="color:#34d399;">AES-256-GCM (Android Keystore)</strong><br/>
-        РџРµСЃРѕС‡РЅРёС†Р° WebView: <strong style="color:#34d399;">File/Content Access OFF В· SafeBrowsing ON</strong><br/>
-        РћС‚РїРµС‡Р°С‚РѕРє РїРѕРґРїРёСЃРё APK: <strong style="color:var(--accent);">__CERT_FP__</strong>
+        Хранилище: <strong style="color:#34d399;">AES-256-GCM (Android Keystore)</strong><br/>
+        Песочница WebView: <strong style="color:#34d399;">File/Content Access OFF · SafeBrowsing ON</strong><br/>
+        Отпечаток подписи APK: <strong style="color:var(--accent);">__CERT_FP__</strong>
       </div>
     </div>
   </div>
@@ -710,15 +710,15 @@ object PagesHtml {
     document.getElementById('default-browser-btn').onclick = function() { send('set_default_browser'); };
 
     const shBtn = document.getElementById('shield-toggle-btn');
-    shBtn.textContent = cfg.shield_enabled ? 'Shield: Р’РљР›Р®Р§РЃРќ (РЅР°Р¶РјРё РґР»СЏ РѕС‚РєР».)' : 'Shield: Р’Р«РљР›Р®Р§Р•Рќ (РЅР°Р¶РјРё РґР»СЏ РІРєР».)';
+    shBtn.textContent = cfg.shield_enabled ? 'Shield: ВКЛЮЧЁН (нажми для откл.)' : 'Shield: ВЫКЛЮЧЕН (нажми для вкл.)';
     shBtn.onclick = function() { send('toggle_shield'); };
 
     const httpsBtn = document.getElementById('https-toggle-btn');
-    httpsBtn.textContent = cfg.https_only ? 'HTTPS-Only СЂРµР¶РёРј: Р’РљР›' : 'HTTPS-Only СЂРµР¶РёРј: Р’Р«РљР›';
+    httpsBtn.textContent = cfg.https_only ? 'HTTPS-Only режим: ВКЛ' : 'HTTPS-Only режим: ВЫКЛ';
     httpsBtn.onclick = function() { send('toggle_https_only'); };
 
     const scrBtn = document.getElementById('screen-toggle-btn');
-    scrBtn.textContent = cfg.secure_screen ? 'Р—Р°С‰РёС‚Р° РѕС‚ СЃРєСЂРёРЅС€РѕС‚РѕРІ (FLAG_SECURE): Р’РљР›' : 'Р—Р°С‰РёС‚Р° РѕС‚ СЃРєСЂРёРЅС€РѕС‚РѕРІ: Р’Р«РљР›';
+    scrBtn.textContent = cfg.secure_screen ? 'Защита от скриншотов (FLAG_SECURE): ВКЛ' : 'Защита от скриншотов: ВЫКЛ';
     scrBtn.onclick = function() { send('toggle_secure_screen'); };
   </script>
 </body>
