@@ -11,7 +11,7 @@
         android:label="Fast Browser"
         android:supportsRtl="true"
         android:theme="@style/FastBrowserTheme"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"
