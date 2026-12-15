@@ -554,18 +554,19 @@ object PagesHtml {
       return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
     }
 
-    function openPane(name) {
+    function openPane(name, notify) {
       document.querySelectorAll('.tab-btn').forEach(function(b) {
         b.classList.toggle('active', b.dataset.tab === name);
       });
       document.querySelectorAll('.pane').forEach(function(p) {
         p.classList.toggle('active', p.id === 'pane-' + name);
       });
+      if (notify) send('set_settings_section', { section: name });
     }
     document.querySelectorAll('.tab-btn').forEach(function(b) {
-      b.addEventListener('click', function() { openPane(b.dataset.tab); });
+      b.addEventListener('click', function() { openPane(b.dataset.tab, true); });
     });
-    openPane(initialSection || 'appearance');
+    openPane(initialSection || 'appearance', false);
 
     const th = Object.assign({}, cfg.theme || {});
     let liveAccent = cfg.accent_color || '#06b6d4';

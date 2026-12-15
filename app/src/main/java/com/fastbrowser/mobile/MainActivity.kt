@@ -2,6 +2,7 @@ package com.fastbrowser.mobile
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.app.DownloadManager
 import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -20,6 +21,7 @@ import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Message
 import android.provider.Settings
 import android.text.Editable
@@ -36,6 +38,8 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -59,6 +63,7 @@ import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 enum class PageKind { WEB, HOME, SETTINGS }
@@ -86,7 +91,7 @@ class MainActivity : AppCompatActivity() {
     private var activeWorkspaceId: Long = 1L
     private var activeTabId: Long = 1L
     private var nextTabId: Long = 1L
-    private var blockedCount: Int = 0
+    private val blockedCount = AtomicInteger(0)
     private var settingsSection: String = "appearance"
 
     private lateinit var rootFrame: FrameLayout
@@ -110,6 +115,7 @@ class MainActivity : AppCompatActivity() {
 
     private var customVideoView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     private val mobileUserAgent: String by lazy { WebSettings.getDefaultUserAgent(this) }
     private val desktopUserAgent =
@@ -117,6 +123,23 @@ class MainActivity : AppCompatActivity() {
 
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val cb = fileChooserCallback
+            fileChooserCallback = null
+            if (cb == null) return@registerForActivityResult
+            val uris = if (res.resultCode == RESULT_OK) {
+                val data = res.data
+                val clip = data?.clipData
+                if (clip != null && clip.itemCount > 0) {
+                    Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+                } else {
+                    data?.data?.let { arrayOf(it) }
+                }
+            } else null
+            cb.onReceiveValue(uris)
+        }
 
     private val pickWallpaperLauncher =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -166,8 +189,7 @@ class MainActivity : AppCompatActivity() {
                     wv.goBack()
                     return
                 }
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
+                finish()
             }
         })
     }
@@ -477,6 +499,7 @@ class MainActivity : AppCompatActivity() {
                     downX = ev.rawX
                     downY = ev.rawY
                     swiped = false
+                    false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!swiped && !urlInput.hasFocus()) {
@@ -492,9 +515,15 @@ class MainActivity : AppCompatActivity() {
                             showTabsOverlay()
                         }
                     }
+                    swiped
                 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val consumed = swiped
+                    swiped = false
+                    consumed
+                }
+                else -> false
             }
-            swiped
         }
 
         reloadBtn = makeGlyphButton(VectorGlyph.RELOAD, 42) {
@@ -526,21 +555,27 @@ class MainActivity : AppCompatActivity() {
         homeBtn = makeBarGlyph(VectorGlyph.HOME) {
             navigateActiveTab(HOME_SCHEME)
         }
-        tabsCountBtn = TextView(this).apply {
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
+
+        val tabsBtnWrap = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 showTabsOverlay()
             }
         }
+        tabsCountBtn = TextView(this).apply {
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER)
+        }
+        tabsBtnWrap.addView(tabsCountBtn)
+
         menuBtn = makeBarGlyph(VectorGlyph.MENU) {
             showQuickMenuSheet()
         }
 
-        listOf(backBtn, fwdBtn, homeBtn, tabsCountBtn, menuBtn).forEach { navRow.addView(it) }
+        listOf(backBtn, fwdBtn, homeBtn, tabsBtnWrap, menuBtn).forEach { navRow.addView(it) }
         bottomBar.addView(navRow)
         mainColumn.addView(bottomBar)
         rootFrame.addView(mainColumn)
@@ -659,7 +694,7 @@ class MainActivity : AppCompatActivity() {
         val wsColor = config.workspaces.find { it.id == activeWorkspaceId }?.color ?: config.accentColor
         tabsCountBtn.text = count.toString()
         tabsCountBtn.setTextColor(parseHex(wsColor, Color.parseColor("#06b6d4")))
-        tabsCountBtn.background = makePill("#16161f", wsColor, 8)
+        tabsCountBtn.background = makePill("#16161f", wsColor, 7)
     }
 
     private fun restoreTabsFromConfig() {
@@ -745,6 +780,33 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            if (url.isNullOrBlank()) return@setDownloadListener
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                Toast.makeText(this, "Неподдерживаемый тип ссылки для скачивания", Toast.LENGTH_SHORT).show()
+                return@setDownloadListener
+            }
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val started = runCatching {
+                val req = DownloadManager.Request(Uri.parse(url)).apply {
+                    setMimeType(mimeType)
+                    addRequestHeader("User-Agent", userAgent)
+                    CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
+                    setTitle(fileName)
+                    setDescription("Загрузка файла")
+                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                }
+                val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                dm.enqueue(req)
+                Toast.makeText(this, "Скачивание: $fileName", Toast.LENGTH_SHORT).show()
+                true
+            }.getOrDefault(false)
+            if (!started) {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            }
+        }
+
         wv.addJavascriptInterface(JsBridge(tabId, wv), "AndroidBridge")
 
         wv.webViewClient = object : WebViewClient() {
@@ -754,7 +816,7 @@ class MainActivity : AppCompatActivity() {
             ): WebResourceResponse? {
                 val url = request?.url?.toString() ?: return null
                 if (config.shieldEnabled && Shield.isBlocked(url)) {
-                    blockedCount++
+                    blockedCount.incrementAndGet()
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -765,6 +827,7 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val url = request?.url?.toString() ?: return false
+                if (url == "about:blank") return false
                 if (Shield.isDangerousScheme(url)) return true
 
                 if (url == HOME_SCHEME || url == SETTINGS_SCHEME) {
@@ -788,22 +851,37 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 if (config.shieldEnabled && Shield.isBlocked(url)) {
-                    blockedCount++
+                    blockedCount.incrementAndGet()
                     return true
                 }
                 return false
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                if (url == null || url.startsWith(HOME_BASE_URL) || url.startsWith(SETTINGS_BASE_URL) || url.startsWith("about:")) {
-                    return
-                }
+                if (url == null || url == "about:blank") return
                 val tab = tabs.find { it.id == tabId } ?: return
-                tab.kind = PageKind.WEB
-                tab.url = url
-                if (tab.title == "Новая вкладка") tab.title = Shield.titleFromUrl(url)
-                if (config.shieldEnabled) {
-                    view?.evaluateJavascript(Shield.ANTI_TRACKER_JS, null)
+                when {
+                    url.startsWith(HOME_BASE_URL) -> {
+                        tab.kind = PageKind.HOME
+                        tab.url = HOME_SCHEME
+                        tab.title = "Новая вкладка"
+                    }
+                    url.startsWith(SETTINGS_BASE_URL) -> {
+                        tab.kind = PageKind.SETTINGS
+                        tab.url = SETTINGS_SCHEME
+                        tab.title = "Настройки"
+                    }
+                    url.startsWith("about:") -> return
+                    else -> {
+                        tab.kind = PageKind.WEB
+                        tab.url = url
+                        if (tab.title == "Новая вкладка" || tab.title == "Настройки") {
+                            tab.title = Shield.titleFromUrl(url)
+                        }
+                        if (config.shieldEnabled) {
+                            view?.evaluateJavascript(Shield.ANTI_TRACKER_JS, null)
+                        }
+                    }
                 }
                 if (tab.id == activeTabId) {
                     syncAddressBar()
@@ -812,14 +890,27 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (url == null || url.startsWith(HOME_BASE_URL) || url.startsWith(SETTINGS_BASE_URL) || url.startsWith("about:")) {
-                    return
-                }
+                if (url == null || url == "about:blank") return
                 val tab = tabs.find { it.id == tabId } ?: return
-                tab.kind = PageKind.WEB
-                tab.url = url
-                val pageTitle = view?.title?.trim().orEmpty()
-                if (pageTitle.isNotEmpty()) tab.title = pageTitle
+                when {
+                    url.startsWith(HOME_BASE_URL) -> {
+                        tab.kind = PageKind.HOME
+                        tab.url = HOME_SCHEME
+                        tab.title = "Новая вкладка"
+                    }
+                    url.startsWith(SETTINGS_BASE_URL) -> {
+                        tab.kind = PageKind.SETTINGS
+                        tab.url = SETTINGS_SCHEME
+                        tab.title = "Настройки"
+                    }
+                    url.startsWith("about:") -> return
+                    else -> {
+                        tab.kind = PageKind.WEB
+                        tab.url = url
+                        val pageTitle = view?.title?.trim().orEmpty()
+                        if (pageTitle.isNotEmpty()) tab.title = pageTitle
+                    }
+                }
                 persistSession()
                 if (tab.id == activeTabId) {
                     syncAddressBar()
@@ -844,6 +935,28 @@ class MainActivity : AppCompatActivity() {
                     progressBar.progress = newProgress
                 } else {
                     progressBar.visibility = View.INVISIBLE
+                }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                val intent = runCatching { fileChooserParams?.createIntent() }.getOrNull()
+                    ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                return runCatching {
+                    fileChooserLauncher.launch(intent)
+                    true
+                }.getOrElse {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = null
+                    false
                 }
             }
 
@@ -893,7 +1006,7 @@ class MainActivity : AppCompatActivity() {
         val fp = SecurityCore.getSigningCertSha256(this).ifEmpty { "LOCAL" }
         val (baseUrl, html) = when (kind) {
             PageKind.SETTINGS -> SETTINGS_BASE_URL to PagesHtml.renderSettingsHtml(config, wp, settingsSection, fp)
-            else -> HOME_BASE_URL to PagesHtml.renderHomeHtml(config, wp, blockedCount)
+            else -> HOME_BASE_URL to PagesHtml.renderHomeHtml(config, wp, blockedCount.get())
         }
         tab.kind = kind
         tab.url = if (kind == PageKind.SETTINGS) SETTINGS_SCHEME else HOME_SCHEME
@@ -1164,6 +1277,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     BrowserStorage.save(this, config)
                     rerenderInternalTabs()
+                } else {
+                    Toast.makeText(this, "Открой сайт, чтобы добавить в закладки", Toast.LENGTH_SHORT).show()
                 }
             },
             MenuTile(
@@ -1176,7 +1291,13 @@ class MainActivity : AppCompatActivity() {
                     tab.desktopMode = !tab.desktopMode
                     tab.webView?.settings?.userAgentString =
                         if (tab.desktopMode) desktopUserAgent else mobileUserAgent
-                    tab.webView?.reload()
+                    if (tab.desktopMode && tab.url.startsWith("https://m.")) {
+                        tab.webView?.loadUrl("https://" + tab.url.removePrefix("https://m."))
+                    } else {
+                        tab.webView?.reload()
+                    }
+                } else {
+                    Toast.makeText(this, "Доступно на открытом сайте", Toast.LENGTH_SHORT).show()
                 }
             },
             MenuTile(VectorGlyph.FIND, "Поиск на стр.", false) {
@@ -1188,7 +1309,7 @@ class MainActivity : AppCompatActivity() {
             },
             MenuTile(
                 VectorGlyph.SHIELD,
-                if (config.shieldEnabled) "Shield: $blockedCount" else "Shield: OFF",
+                if (config.shieldEnabled) "Shield: ${blockedCount.get()}" else "Shield: OFF",
                 config.shieldEnabled
             ) {
                 config.shieldEnabled = !config.shieldEnabled
@@ -1644,6 +1765,9 @@ class MainActivity : AppCompatActivity() {
         when (obj.optString("action")) {
             "navigate" -> navigateTab(tabId, obj.optString("url"))
             "open_settings" -> openOrFocusSettings(obj.optString("section", "appearance"))
+            "set_settings_section" -> {
+                settingsSection = obj.optString("section", "appearance")
+            }
             "set_default_browser" -> promptDefaultBrowser()
             "set_engine" -> {
                 config.searchEngine = obj.optString("engine", "brave")
@@ -1676,6 +1800,7 @@ class MainActivity : AppCompatActivity() {
                 BrowserStorage.save(this, config)
                 applyChromeColors()
                 rerenderInternalTabs()
+                Toast.makeText(this, "Тема сохранена", Toast.LENGTH_SHORT).show()
             }
             "reset_theme" -> {
                 config.accentColor = "#06b6d4"
@@ -1684,6 +1809,7 @@ class MainActivity : AppCompatActivity() {
                 BrowserStorage.save(this, config)
                 applyChromeColors()
                 rerenderInternalTabs()
+                Toast.makeText(this, "Тема сброшена", Toast.LENGTH_SHORT).show()
             }
             "pick_wallpaper" -> pickWallpaperLauncher.launch("image/*")
             "toggle_shield" -> {

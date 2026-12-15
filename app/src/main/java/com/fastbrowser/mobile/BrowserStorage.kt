@@ -54,6 +54,7 @@ data class ThemeConfig(
         borderRadius = borderRadius.coerceIn(0, 24)
         panelOpacity = panelOpacity.coerceIn(20, 100)
         if (fontFamily.isBlank()) fontFamily = "system-ui, -apple-system, sans-serif"
+        customCss = customCss.replace("</style", "", ignoreCase = true)
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -97,9 +98,9 @@ data class ThemeConfig(
 data class BrowserConfig(
     var accentColor: String = "#06b6d4",
     var searchEngine: String = "brave",
-    var shieldEnabled: Boolean = true,
-    var httpsOnly: Boolean = true,
-    var secureScreen: Boolean = true,
+    @Volatile var shieldEnabled: Boolean = true,
+    @Volatile var httpsOnly: Boolean = true,
+    var secureScreen: Boolean = false,
     val bookmarks: MutableList<Bookmark> = mutableListOf(
         Bookmark("YouTube", "https://m.youtube.com"),
         Bookmark("GitHub", "https://github.com"),
@@ -115,9 +116,9 @@ data class BrowserConfig(
             workspaces.add(
                 WorkspaceData(
                     id = 1L,
-                    name = "РћСЃРЅРѕРІРЅРѕРµ",
+                    name = "Основное",
                     color = accentColor,
-                    tabs = mutableListOf(SavedTab("РќРѕРІР°СЏ РІРєР»Р°РґРєР°", HOME_SCHEME)),
+                    tabs = mutableListOf(SavedTab("Новая вкладка", HOME_SCHEME)),
                     activeTabIndex = 0
                 )
             )
@@ -125,7 +126,7 @@ data class BrowserConfig(
         }
         workspaces.forEach { ws ->
             if (ws.tabs.isEmpty()) {
-                ws.tabs.add(SavedTab("РќРѕРІР°СЏ РІРєР»Р°РґРєР°", HOME_SCHEME))
+                ws.tabs.add(SavedTab("Новая вкладка", HOME_SCHEME))
             }
             if (ws.activeTabIndex !in ws.tabs.indices) {
                 ws.activeTabIndex = ws.tabs.lastIndex
@@ -179,7 +180,7 @@ data class BrowserConfig(
                     searchEngine = obj.optString("search_engine", "brave"),
                     shieldEnabled = obj.optBoolean("shield_enabled", true),
                     httpsOnly = obj.optBoolean("https_only", true),
-                    secureScreen = obj.optBoolean("secure_screen", true),
+                    secureScreen = obj.optBoolean("secure_screen", false),
                     activeWorkspaceId = obj.optLong("active_workspace_id", 1L),
                     theme = ThemeConfig.fromJson(obj.optJSONObject("theme"))
                 )
@@ -209,7 +210,7 @@ data class BrowserConfig(
                                 val t = tArr.optJSONObject(j) ?: continue
                                 tabsList.add(
                                     SavedTab(
-                                        title = t.optString("title", "РќРѕРІР°СЏ РІРєР»Р°РґРєР°"),
+                                        title = t.optString("title", "Новая вкладка"),
                                         url = t.optString("url", HOME_SCHEME)
                                     )
                                 )
@@ -218,7 +219,7 @@ data class BrowserConfig(
                         cfg.workspaces.add(
                             WorkspaceData(
                                 id = w.optLong("id", (i + 1).toLong()),
-                                name = w.optString("name", "РћСЃРЅРѕРІРЅРѕРµ"),
+                                name = w.optString("name", "Основное"),
                                 color = w.optString("color", "#06b6d4"),
                                 tabs = tabsList,
                                 activeTabIndex = w.optInt("active_tab_index", 0)
@@ -407,12 +408,12 @@ object Shield {
     }
 
     fun titleFromUrl(url: String): String {
-        if (url == HOME_SCHEME) return "РќРѕРІР°СЏ РІРєР»Р°РґРєР°"
-        if (url == SETTINGS_SCHEME) return "РќР°СЃС‚СЂРѕР№РєРё"
+        if (url == HOME_SCHEME) return "Новая вкладка"
+        if (url == SETTINGS_SCHEME) return "Настройки"
         return url
             .removePrefix("https://")
             .removePrefix("http://")
             .substringBefore('/')
-            .ifBlank { "Р’РєР»Р°РґРєР°" }
+            .ifBlank { "Вкладка" }
     }
 }
