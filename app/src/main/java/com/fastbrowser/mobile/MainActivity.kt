@@ -453,7 +453,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#f4f4f5"))
             textSize = 14f
             isSingleLine = true
-            selectAllOnFocus = true
+            setSelectAllOnFocus(true)
             imeOptions = EditorInfo.IME_ACTION_GO
             setPadding(dp(14), dp(8), dp(14), dp(8))
             layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
@@ -1707,8 +1707,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-}package com.fastbrowser.mobile
-
+}
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.role.RoleManager
