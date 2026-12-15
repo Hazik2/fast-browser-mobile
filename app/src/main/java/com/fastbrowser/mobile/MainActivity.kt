@@ -1,5 +1,8 @@
 package com.fastbrowser.mobile
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.DownloadManager
@@ -14,6 +17,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
@@ -34,6 +39,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -117,6 +125,13 @@ class MainActivity : AppCompatActivity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
+    private val iosCurve = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private val springOvershoot = OvershootInterpolator(1.8f)
+    private var progressAnimator: ObjectAnimator? = null
+    private var menuClosing = false
+    private var tabsClosing = false
+    private var findClosing = false
+
     private val mobileUserAgent: String by lazy { WebSettings.getDefaultUserAgent(this) }
     private val desktopUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -172,15 +187,15 @@ class MainActivity : AppCompatActivity() {
                     hideCustomVideoView()
                     return
                 }
-                if (menuOverlay.visibility == View.VISIBLE) {
-                    menuOverlay.visibility = View.GONE
+                if (menuOverlay.visibility == View.VISIBLE && !menuClosing) {
+                    hideMenuOverlay()
                     return
                 }
-                if (tabsOverlay.visibility == View.VISIBLE) {
-                    tabsOverlay.visibility = View.GONE
+                if (tabsOverlay.visibility == View.VISIBLE && !tabsClosing) {
+                    hideTabsOverlay()
                     return
                 }
-                if (findBar.visibility == View.VISIBLE) {
+                if (findBar.visibility == View.VISIBLE && !findClosing) {
                     closeFindBar()
                     return
                 }
@@ -212,6 +227,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        progressAnimator?.cancel()
         persistSession()
         tabs.forEach { it.webView?.destroy() }
         super.onDestroy()
@@ -225,6 +241,88 @@ class MainActivity : AppCompatActivity() {
             )
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun setBackgroundBlur(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                val effect = if (enabled) {
+                    RenderEffect.createBlurEffect(dpf(10f), dpf(10f), Shader.TileMode.CLAMP)
+                } else null
+                mainColumn.setRenderEffect(effect)
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachSpringPress(view: View) {
+        view.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(0.92f)
+                        .scaleY(0.92f)
+                        .setDuration(85)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(210)
+                        .setInterpolator(springOvershoot)
+                        .start()
+                }
+            }
+            false
+        }
+    }
+
+    private fun updateSmoothProgress(percent: Int) {
+        progressAnimator?.cancel()
+        if (percent in 1..99) {
+            progressBar.animate().cancel()
+            if (progressBar.visibility != View.VISIBLE) {
+                progressBar.progress = 0
+                progressBar.alpha = 1f
+                progressBar.visibility = View.VISIBLE
+            }
+            val target = percent * 10
+            if (target < progressBar.progress) {
+                progressBar.progress = target
+            } else {
+                progressAnimator = ObjectAnimator.ofInt(progressBar, "progress", progressBar.progress, target).apply {
+                    duration = 180
+                    interpolator = DecelerateInterpolator()
+                    start()
+                }
+            }
+        } else if (percent >= 100 && progressBar.visibility == View.VISIBLE) {
+            progressAnimator = ObjectAnimator.ofInt(progressBar, "progress", progressBar.progress, 1000).apply {
+                duration = 120
+                interpolator = DecelerateInterpolator()
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        progressBar.animate()
+                            .alpha(0f)
+                            .setDuration(220)
+                            .setListener(object : AnimatorListenerAdapter() {
+                                override fun onAnimationEnd(a: Animator) {
+                                    progressBar.animate().setListener(null)
+                                    progressBar.visibility = View.INVISIBLE
+                                    progressBar.alpha = 1f
+                                    progressBar.progress = 0
+                                }
+                            })
+                            .start()
+                    }
+                })
+                start()
+            }
         }
     }
 
@@ -398,7 +496,7 @@ class MainActivity : AppCompatActivity() {
         mainColumn.addView(webContainer)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
+            max = 1000
             progress = 0
             visibility = View.INVISIBLE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2))
@@ -563,6 +661,7 @@ class MainActivity : AppCompatActivity() {
                 showTabsOverlay()
             }
         }
+        attachSpringPress(tabsBtnWrap)
         tabsCountBtn = TextView(this).apply {
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
@@ -582,23 +681,23 @@ class MainActivity : AppCompatActivity() {
 
         tabsOverlay = FrameLayout(this).apply {
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#EB09090d"))
+            setBackgroundColor(Color.parseColor("#CC09090d"))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setOnClickListener { visibility = View.GONE }
+            setOnClickListener { hideTabsOverlay() }
         }
         rootFrame.addView(tabsOverlay)
 
         menuOverlay = FrameLayout(this).apply {
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#99000000"))
+            setBackgroundColor(Color.parseColor("#88000000"))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setOnClickListener { visibility = View.GONE }
+            setOnClickListener { hideMenuOverlay() }
         }
         rootFrame.addView(menuOverlay)
 
@@ -633,6 +732,7 @@ class MainActivity : AppCompatActivity() {
             background = makeRipplePill("#22222e", "#323244", 8)
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(4) }
             setOnClickListener { onClick() }
+            attachSpringPress(this)
         }
 
     private fun makeGlyphButton(glyph: VectorGlyph, boxDp: Int, onClick: () -> Unit): ImageView =
@@ -645,6 +745,7 @@ class MainActivity : AppCompatActivity() {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 onClick()
             }
+            attachSpringPress(this)
         }
 
     private fun makeBarGlyph(glyph: VectorGlyph, onClick: () -> Unit): ImageView =
@@ -656,6 +757,7 @@ class MainActivity : AppCompatActivity() {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 onClick()
             }
+            attachSpringPress(this)
         }
 
     private fun applyChromeColors() {
@@ -730,13 +832,115 @@ class MainActivity : AppCompatActivity() {
         ensureTabLoaded(activeTabId)
         persistSession()
         updateVisibleTab()
+        activeTab()?.webView?.let { wv ->
+            wv.animate().cancel()
+            wv.translationX = if (delta > 0) dp(44).toFloat() else -dp(44).toFloat()
+            wv.alpha = 0.72f
+            wv.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(230)
+                .setInterpolator(iosCurve)
+                .start()
+        }
+    }
+
+    private fun openFindBar() {
+        findClosing = false
+        findBar.animate().setListener(null)
+        findBar.animate().cancel()
+        findBar.visibility = View.VISIBLE
+        findBar.alpha = 0f
+        findBar.translationY = dp(18).toFloat()
+        findBar.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(210)
+            .setInterpolator(iosCurve)
+            .start()
+        findInput.requestFocus()
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(findInput, InputMethodManager.SHOW_IMPLICIT)
     }
 
     private fun closeFindBar() {
-        findBar.visibility = View.GONE
+        if (findBar.visibility != View.VISIBLE || findClosing) return
+        findClosing = true
         findInput.setText("")
         hideKeyboard()
         activeTab()?.webView?.clearMatches()
+        findBar.animate().cancel()
+        findBar.animate()
+            .alpha(0f)
+            .translationY(dp(14).toFloat())
+            .setDuration(150)
+            .setInterpolator(DecelerateInterpolator())
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    findBar.animate().setListener(null)
+                    findBar.visibility = View.GONE
+                    findBar.alpha = 1f
+                    findBar.translationY = 0f
+                    findClosing = false
+                }
+            })
+            .start()
+    }
+
+    private fun hideMenuOverlay() {
+        if (menuOverlay.visibility != View.VISIBLE || menuClosing) return
+        menuClosing = true
+        if (tabsOverlay.visibility != View.VISIBLE) setBackgroundBlur(false)
+        val sheet = menuOverlay.getChildAt(0)
+        sheet?.animate()?.cancel()
+        sheet?.animate()
+            ?.translationY(dp(64).toFloat())
+            ?.scaleX(0.96f)
+            ?.scaleY(0.96f)
+            ?.setDuration(180)
+            ?.setInterpolator(DecelerateInterpolator())
+            ?.start()
+        menuOverlay.animate().cancel()
+        menuOverlay.animate()
+            .alpha(0f)
+            .setDuration(180)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    menuOverlay.animate().setListener(null)
+                    menuOverlay.visibility = View.GONE
+                    menuOverlay.alpha = 1f
+                    menuClosing = false
+                }
+            })
+            .start()
+    }
+
+    private fun hideTabsOverlay() {
+        if (tabsOverlay.visibility != View.VISIBLE || tabsClosing) return
+        tabsClosing = true
+        if (menuOverlay.visibility != View.VISIBLE) setBackgroundBlur(false)
+        val sheet = tabsOverlay.getChildAt(0)
+        sheet?.animate()?.cancel()
+        sheet?.animate()
+            ?.translationY(dp(28).toFloat())
+            ?.scaleX(0.94f)
+            ?.scaleY(0.94f)
+            ?.setDuration(180)
+            ?.setInterpolator(DecelerateInterpolator())
+            ?.start()
+        tabsOverlay.animate().cancel()
+        tabsOverlay.animate()
+            .alpha(0f)
+            .setDuration(180)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    tabsOverlay.animate().setListener(null)
+                    tabsOverlay.visibility = View.GONE
+                    tabsOverlay.alpha = 1f
+                    tabsClosing = false
+                }
+            })
+            .start()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -930,12 +1134,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (tabId != activeTabId) return
-                if (newProgress in 1..99) {
-                    progressBar.visibility = View.VISIBLE
-                    progressBar.progress = newProgress
-                } else {
-                    progressBar.visibility = View.INVISIBLE
-                }
+                updateSmoothProgress(newProgress)
             }
 
             override fun onShowFileChooser(
@@ -1178,16 +1377,21 @@ class MainActivity : AppCompatActivity() {
         BrowserStorage.save(this, config)
     }
 
-    private fun showQuickMenuSheet() {
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showQuickMenuSheet(animate: Boolean = true) {
+        menuClosing = false
+        menuOverlay.animate().setListener(null)
+        menuOverlay.animate().cancel()
         menuOverlay.removeAllViews()
+
         val tab = activeTab() ?: return
         val accentHex = config.accentColor
         val isBookmarked = tab.kind == PageKind.WEB && config.bookmarks.any { it.url == tab.url }
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(16))
-            background = makePill(config.theme.panelColor, "#2c2c3c", 18)
+            setPadding(dp(14), dp(8), dp(14), dp(16))
+            background = makePill(config.theme.panelColor, "#2c2c3c", 20)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1195,6 +1399,59 @@ class MainActivity : AppCompatActivity() {
             ).apply { setMargins(dp(10), 0, dp(10), dp(10)) }
             setOnClickListener { }
         }
+
+        val dragHandleWrap = FrameLayout(this).apply {
+            setPadding(0, dp(4), 0, dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val dragPill = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#55FFFFFF"))
+                cornerRadius = dp(4).toFloat()
+            }
+            layoutParams = FrameLayout.LayoutParams(dp(40), dp(4), Gravity.CENTER)
+        }
+        dragHandleWrap.addView(dragPill)
+
+        var dragStartY = 0f
+        dragHandleWrap.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartY = ev.rawY
+                    sheet.animate().cancel()
+                    menuOverlay.animate().cancel()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = (ev.rawY - dragStartY).coerceAtLeast(0f)
+                    sheet.translationY = dy
+                    menuOverlay.alpha = (1f - dy / dp(260).toFloat()).coerceIn(0.35f, 1f)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dy = (ev.rawY - dragStartY).coerceAtLeast(0f)
+                    if (dy > dp(64)) {
+                        hideMenuOverlay()
+                    } else {
+                        sheet.animate()
+                            .translationY(0f)
+                            .setDuration(220)
+                            .setInterpolator(iosCurve)
+                            .start()
+                        menuOverlay.animate()
+                            .alpha(1f)
+                            .setDuration(200)
+                            .start()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        sheet.addView(dragHandleWrap)
 
         if (tab.kind == PageKind.WEB) {
             val urlCard = LinearLayout(this).apply {
@@ -1234,10 +1491,10 @@ class MainActivity : AppCompatActivity() {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("URL", tab.url))
                 Toast.makeText(this, "Ссылка скопирована", Toast.LENGTH_SHORT).show()
-                menuOverlay.visibility = View.GONE
+                hideMenuOverlay()
             }
             val shareBtn = makeGlyphButton(VectorGlyph.SHARE, 36) {
-                menuOverlay.visibility = View.GONE
+                hideMenuOverlay()
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_SUBJECT, tab.title)
@@ -1266,7 +1523,7 @@ class MainActivity : AppCompatActivity() {
                 if (isBookmarked) "В закладках" else "В закладки",
                 isBookmarked
             ) {
-                menuOverlay.visibility = View.GONE
+                hideMenuOverlay()
                 if (tab.kind == PageKind.WEB) {
                     if (isBookmarked) {
                         config.bookmarks.removeAll { it.url == tab.url }
@@ -1286,7 +1543,7 @@ class MainActivity : AppCompatActivity() {
                 if (tab.desktopMode) "ПК-версия: ВКЛ" else "Версия для ПК",
                 tab.desktopMode
             ) {
-                menuOverlay.visibility = View.GONE
+                hideMenuOverlay()
                 if (tab.kind == PageKind.WEB) {
                     tab.desktopMode = !tab.desktopMode
                     tab.webView?.settings?.userAgentString =
@@ -1301,11 +1558,8 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             MenuTile(VectorGlyph.FIND, "Поиск на стр.", false) {
-                menuOverlay.visibility = View.GONE
-                findBar.visibility = View.VISIBLE
-                findInput.requestFocus()
-                val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showSoftInput(findInput, InputMethodManager.SHOW_IMPLICIT)
+                hideMenuOverlay()
+                openFindBar()
             },
             MenuTile(
                 VectorGlyph.SHIELD,
@@ -1318,14 +1572,14 @@ class MainActivity : AppCompatActivity() {
                 }
                 BrowserStorage.save(this, config)
                 rerenderInternalTabs()
-                showQuickMenuSheet()
+                showQuickMenuSheet(animate = false)
             },
             MenuTile(VectorGlyph.PLUS, "Новая вкладка", false) {
-                menuOverlay.visibility = View.GONE
+                hideMenuOverlay()
                 openNewTab(HOME_SCHEME)
             },
             MenuTile(VectorGlyph.SETTINGS, "Настройки", false) {
-                menuOverlay.visibility = View.GONE
+                hideMenuOverlay()
                 openOrFocusSettings("appearance")
             }
         )
@@ -1356,6 +1610,7 @@ class MainActivity : AppCompatActivity() {
                         item.onClick()
                     }
                 }
+                attachSpringPress(tileView)
                 val iconCol = if (item.active) parseHex(accentHex, Color.CYAN) else Color.parseColor("#e4e4e7")
                 val iv = ImageView(this).apply {
                     setImageDrawable(makeGlyphDrawable(item.glyph, 22, iconCol))
@@ -1379,10 +1634,35 @@ class MainActivity : AppCompatActivity() {
 
         menuOverlay.addView(sheet)
         menuOverlay.visibility = View.VISIBLE
+        setBackgroundBlur(true)
+
+        if (animate) {
+            menuOverlay.alpha = 0f
+            sheet.translationY = dp(80).toFloat()
+            sheet.scaleX = 0.96f
+            sheet.scaleY = 0.96f
+            menuOverlay.animate()
+                .alpha(1f)
+                .setDuration(200)
+                .start()
+            sheet.animate()
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(280)
+                .setInterpolator(iosCurve)
+                .start()
+        } else {
+            menuOverlay.alpha = 1f
+        }
     }
 
-    private fun showTabsOverlay() {
+    private fun showTabsOverlay(animate: Boolean = true) {
+        tabsClosing = false
+        tabsOverlay.animate().setListener(null)
+        tabsOverlay.animate().cancel()
         tabsOverlay.removeAllViews()
+
         val accentHex = config.accentColor
 
         val sheet = LinearLayout(this).apply {
@@ -1392,7 +1672,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ).apply { setMargins(dp(8), dp(16), dp(8), dp(8)) }
-            background = makePill(config.theme.panelColor, "#2a2a38", 18)
+            background = makePill(config.theme.panelColor, "#2a2a38", 20)
             setOnClickListener { }
         }
 
@@ -1408,7 +1688,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val closeOverlayBtn = makeGlyphButton(VectorGlyph.CLOSE, 36) { tabsOverlay.visibility = View.GONE }
+        val closeOverlayBtn = makeGlyphButton(VectorGlyph.CLOSE, 36) { hideTabsOverlay() }
         header.addView(titleTv)
         header.addView(closeOverlayBtn)
         sheet.addView(header)
@@ -1439,7 +1719,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     if (!isActive) {
                         switchWorkspace(ws.id)
-                        showTabsOverlay()
+                        showTabsOverlay(animate = false)
                     }
                 }
                 setOnLongClickListener {
@@ -1447,6 +1727,7 @@ class MainActivity : AppCompatActivity() {
                     true
                 }
             }
+            attachSpringPress(chip)
             wsRow.addView(chip)
         }
 
@@ -1459,6 +1740,7 @@ class MainActivity : AppCompatActivity() {
             background = makeRipplePill("#15151e", "#2a2a38", 18)
             setOnClickListener { showCreateWorkspaceDialog() }
         }
+        attachSpringPress(addWsChip)
         wsRow.addView(addWsChip)
         wsScroll.addView(wsRow)
         sheet.addView(wsScroll)
@@ -1500,9 +1782,10 @@ class MainActivity : AppCompatActivity() {
                         ensureTabLoaded(tab.id)
                         persistSession()
                         updateVisibleTab()
-                        tabsOverlay.visibility = View.GONE
+                        hideTabsOverlay()
                     }
                 }
+                attachSpringPress(card)
 
                 val cardTop = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1529,7 +1812,7 @@ class MainActivity : AppCompatActivity() {
 
                 val closeTabBtn = makeGlyphButton(VectorGlyph.CLOSE, 30) {
                     closeTabById(tab.id)
-                    showTabsOverlay()
+                    showTabsOverlay(animate = false)
                 }
 
                 cardTop.addView(mono)
@@ -1591,9 +1874,10 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     val last = closedHistory.removeAt(closedHistory.lastIndex)
                     openNewTab(last.url)
-                    tabsOverlay.visibility = View.GONE
+                    hideTabsOverlay()
                 }
             }
+            attachSpringPress(reopenBtn)
             footer.addView(reopenBtn)
         }
 
@@ -1608,14 +1892,36 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 openNewTab(HOME_SCHEME)
-                tabsOverlay.visibility = View.GONE
+                hideTabsOverlay()
             }
         }
+        attachSpringPress(newTabBtn)
         footer.addView(newTabBtn)
 
         sheet.addView(footer)
         tabsOverlay.addView(sheet)
         tabsOverlay.visibility = View.VISIBLE
+        setBackgroundBlur(true)
+
+        if (animate) {
+            tabsOverlay.alpha = 0f
+            sheet.translationY = dp(34).toFloat()
+            sheet.scaleX = 0.93f
+            sheet.scaleY = 0.93f
+            tabsOverlay.animate()
+                .alpha(1f)
+                .setDuration(200)
+                .start()
+            sheet.animate()
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(260)
+                .setInterpolator(iosCurve)
+                .start()
+        } else {
+            tabsOverlay.alpha = 1f
+        }
     }
 
     private fun switchWorkspace(wsId: Long) {
@@ -1656,7 +1962,7 @@ class MainActivity : AppCompatActivity() {
                     )
                     activeWorkspaceId = newId
                     openNewTab(HOME_SCHEME)
-                    tabsOverlay.visibility = View.GONE
+                    hideTabsOverlay()
                 }
             }
             .setNegativeButton("Отмена", null)
@@ -1682,7 +1988,7 @@ class MainActivity : AppCompatActivity() {
                             if (clean.isNotEmpty()) {
                                 ws.name = clean
                                 persistSession()
-                                showTabsOverlay()
+                                showTabsOverlay(animate = false)
                             }
                         }
                         .setNegativeButton("Отмена", null)
@@ -1699,7 +2005,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         persistSession()
                     }
-                    showTabsOverlay()
+                    showTabsOverlay(animate = false)
                 }
             }
             .show()
