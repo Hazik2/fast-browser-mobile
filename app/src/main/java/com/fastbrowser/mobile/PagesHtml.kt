@@ -3,6 +3,8 @@ package com.fastbrowser.mobile
 import org.json.JSONObject
 
 object PagesHtml {
+    private fun safeJson(raw: String): String = raw.replace("<", "\\u003c")
+
     fun renderHomeHtml(cfg: BrowserConfig, wallpaperData: String, blockedCount: Int): String {
         val shieldState = if (cfg.shieldEnabled) "ВКЛ" else "ВЫКЛ"
         return HOME_HTML
@@ -15,8 +17,8 @@ object PagesHtml {
             .replace("__CUSTOM_CSS__", cfg.theme.customCss)
             .replace("__SHIELD_STATE__", shieldState)
             .replace("__BLOCKED_COUNT__", blockedCount.toString())
-            .replace("__CONFIG_JSON__", cfg.toJson().toString())
-            .replace("__WALLPAPER_JSON__", JSONObject.quote(wallpaperData))
+            .replace("__CONFIG_JSON__", safeJson(cfg.toJson().toString()))
+            .replace("__WALLPAPER_JSON__", safeJson(JSONObject.quote(wallpaperData)))
     }
 
     fun renderSettingsHtml(
@@ -35,9 +37,22 @@ object PagesHtml {
             .replace("__BORDER_RADIUS__", cfg.theme.borderRadius.toString())
             .replace("__CUSTOM_CSS__", cfg.theme.customCss)
             .replace("__CERT_FP__", certFingerprint)
-            .replace("__CONFIG_JSON__", cfg.toJson().toString())
-            .replace("__WALLPAPER_JSON__", JSONObject.quote(wallpaperData))
-            .replace("__SECTION_JSON__", JSONObject.quote(initialSection))
+            .replace("__CONFIG_JSON__", safeJson(cfg.toJson().toString()))
+            .replace("__WALLPAPER_JSON__", safeJson(JSONObject.quote(wallpaperData)))
+            .replace("__SECTION_JSON__", safeJson(JSONObject.quote(initialSection)))
+    }
+
+    fun renderDownloadsHtml(cfg: BrowserConfig, downloadsJson: String): String {
+        return DOWNLOADS_HTML
+            .replace("__ACCENT__", cfg.accentColor)
+            .replace("__BG_COLOR__", cfg.theme.bgColor)
+            .replace("__PANEL_COLOR__", cfg.theme.panelColor)
+            .replace("__TEXT_COLOR__", cfg.theme.textColor)
+            .replace("__FONT_FAMILY__", cfg.theme.fontFamily)
+            .replace("__FONT_SIZE__", cfg.theme.fontSize.toString())
+            .replace("__BORDER_RADIUS__", cfg.theme.borderRadius.toString())
+            .replace("__CUSTOM_CSS__", cfg.theme.customCss)
+            .replace("__DOWNLOADS_JSON__", safeJson(downloadsJson))
     }
 
     private const val HOME_HTML = """<!DOCTYPE html>
@@ -721,6 +736,250 @@ object PagesHtml {
     const scrBtn = document.getElementById('screen-toggle-btn');
     scrBtn.textContent = cfg.secure_screen ? 'Защита от скриншотов (FLAG_SECURE): ВКЛ' : 'Защита от скриншотов: ВЫКЛ';
     scrBtn.onclick = function() { send('toggle_secure_screen'); };
+  </script>
+</body>
+</html>"""
+
+    private const val DOWNLOADS_HTML = """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Загрузки</title>
+<style>
+  :root {
+    --accent: __ACCENT__;
+    --bg-main: __BG_COLOR__;
+    --panel-bg: __PANEL_COLOR__;
+    --text-main: __TEXT_COLOR__;
+    --font-main: __FONT_FAMILY__;
+    --font-size: __FONT_SIZE__px;
+    --radius: __BORDER_RADIUS__px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    min-height: 100vh;
+    background: var(--bg-main);
+    color: var(--text-main);
+    font-family: var(--font-main);
+    font-size: var(--font-size);
+    padding: 18px 14px 44px;
+  }
+  .top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .top-title { font-size: 22px; font-weight: 700; }
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .empty {
+    text-align: center;
+    color: #8e8ea0;
+    padding: 46px 16px;
+    background: var(--panel-bg);
+    border: 1px dashed rgba(255,255,255,0.12);
+    border-radius: var(--radius);
+    font-size: 13px;
+  }
+  .dl-card {
+    background: var(--panel-bg);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: var(--radius);
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .dl-name {
+    font-size: 14px;
+    font-weight: 700;
+    word-break: break-word;
+  }
+  .dl-url {
+    font-size: 11px;
+    color: #8e8ea0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dl-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .st-running { color: var(--accent); font-weight: 700; }
+  .st-completed { color: #34d399; font-weight: 700; }
+  .st-cancelled { color: #fbbf24; font-weight: 700; }
+  .st-failed { color: #f87171; font-weight: 700; }
+  .prog-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.1);
+    overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 999px;
+    transition: width 0.25s ease;
+  }
+  .prog-fill.indet {
+    width: 45%;
+    animation: slide 1.1s infinite ease-in-out;
+  }
+  @keyframes slide {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(260%); }
+  }
+  .actions { display: flex; gap: 8px; margin-top: 2px; }
+  .btn {
+    height: 36px;
+    background: rgba(255,255,255,0.08);
+    color: var(--text-main);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    padding: 0 13px;
+    font-size: 12px;
+    font-weight: 600;
+    font-family: inherit;
+  }
+  .btn-primary { background: var(--accent); color: #09090d; border: none; font-weight: 700; }
+  .btn-danger { color: #f87171; border-color: rgba(248,113,113,0.45); background: rgba(248,113,113,0.08); }
+</style>
+<style id="user-css">__CUSTOM_CSS__</style>
+</head>
+<body>
+  <div class="top-row">
+    <div class="top-title">Загрузки</div>
+    <button type="button" id="clear-btn" class="btn">Очистить</button>
+  </div>
+  <div class="list" id="dl-list"></div>
+
+  <script>
+    let items = __DOWNLOADS_JSON__;
+
+    function send(action, extra) {
+      const payload = Object.assign({ action: action }, extra || {});
+      if (window.AndroidBridge) {
+        window.AndroidBridge.postMessage(JSON.stringify(payload));
+      }
+    }
+
+    function fmtBytes(b) {
+      if (b == null || b < 0) return '';
+      if (b < 1024) return b + ' Б';
+      if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' КБ';
+      if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' МБ';
+      return (b / (1024 * 1024 * 1024)).toFixed(2) + ' ГБ';
+    }
+
+    function renderList(list) {
+      items = list || [];
+      const box = document.getElementById('dl-list');
+      box.innerHTML = '';
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'Загрузок пока нет. Скачанные файлы появятся здесь.';
+        box.appendChild(empty);
+        return;
+      }
+
+      items.forEach(function(dl) {
+        const card = document.createElement('div');
+        card.className = 'dl-card';
+
+        const name = document.createElement('div');
+        name.className = 'dl-name';
+        name.textContent = dl.file_name || 'Файл';
+        card.appendChild(name);
+
+        const url = document.createElement('div');
+        url.className = 'dl-url';
+        url.textContent = dl.url || '';
+        card.appendChild(url);
+
+        const isActive = dl.status === 'running' || dl.status === 'paused';
+        const meta = document.createElement('div');
+        meta.className = 'dl-meta';
+
+        const st = document.createElement('span');
+        if (dl.status === 'running') { st.className = 'st-running'; st.textContent = 'Загрузка...'; }
+        else if (dl.status === 'paused') { st.className = 'st-cancelled'; st.textContent = 'Пауза'; }
+        else if (dl.status === 'completed') { st.className = 'st-completed'; st.textContent = 'Готово'; }
+        else if (dl.status === 'cancelled') { st.className = 'st-cancelled'; st.textContent = 'Отменено'; }
+        else { st.className = 'st-failed'; st.textContent = 'Ошибка'; }
+
+        const sz = document.createElement('span');
+        const hasTotal = dl.total_bytes > 0;
+        const pct = hasTotal ? Math.min(100, Math.round((dl.downloaded_bytes * 100) / dl.total_bytes)) : -1;
+        if (isActive && hasTotal) {
+          sz.textContent = fmtBytes(dl.downloaded_bytes) + ' / ' + fmtBytes(dl.total_bytes) + ' (' + pct + '%)';
+        } else if (isActive && dl.downloaded_bytes > 0) {
+          sz.textContent = fmtBytes(dl.downloaded_bytes);
+        } else if (dl.status === 'completed' && hasTotal) {
+          sz.textContent = fmtBytes(dl.total_bytes);
+        }
+        meta.appendChild(st);
+        meta.appendChild(sz);
+        card.appendChild(meta);
+
+        if (isActive) {
+          const track = document.createElement('div');
+          track.className = 'prog-track';
+          const fill = document.createElement('div');
+          fill.className = 'prog-fill' + (hasTotal ? '' : ' indet');
+          if (hasTotal) fill.style.width = pct + '%';
+          track.appendChild(fill);
+          card.appendChild(track);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        if (isActive) {
+          const cancelBtn = document.createElement('button');
+          cancelBtn.className = 'btn btn-danger';
+          cancelBtn.style.flex = '1';
+          cancelBtn.textContent = 'Отменить загрузку';
+          cancelBtn.onclick = function() { send('cancel_download', { id: dl.id }); };
+          actions.appendChild(cancelBtn);
+        } else {
+          if (dl.status === 'completed') {
+            const openBtn = document.createElement('button');
+            openBtn.className = 'btn btn-primary';
+            openBtn.style.flex = '1';
+            openBtn.textContent = 'Открыть';
+            openBtn.onclick = function() { send('open_download', { id: dl.id }); };
+            actions.appendChild(openBtn);
+          } else {
+            const retryBtn = document.createElement('button');
+            retryBtn.className = 'btn';
+            retryBtn.style.flex = '1';
+            retryBtn.textContent = 'Повторить';
+            retryBtn.onclick = function() { send('retry_download', { id: dl.id }); };
+            actions.appendChild(retryBtn);
+          }
+          const delBtn = document.createElement('button');
+          delBtn.className = 'btn btn-danger';
+          delBtn.textContent = 'x';
+          delBtn.onclick = function() { send('remove_download', { id: dl.id }); };
+          actions.appendChild(delBtn);
+        }
+        card.appendChild(actions);
+        box.appendChild(card);
+      });
+    }
+
+    window.updateDownloads = function(list) { renderList(list); };
+    document.getElementById('clear-btn').onclick = function() { send('clear_downloads'); };
+
+    renderList(items);
+    setInterval(function() { send('refresh_downloads'); }, 1000);
   </script>
 </body>
 </html>"""

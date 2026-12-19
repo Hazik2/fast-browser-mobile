@@ -8,8 +8,10 @@ import java.net.URLEncoder
 
 const val HOME_SCHEME = "about:home"
 const val SETTINGS_SCHEME = "about:settings"
+const val DOWNLOADS_SCHEME = "about:downloads"
 const val HOME_BASE_URL = "https://fastbrowser.home/"
 const val SETTINGS_BASE_URL = "https://fastbrowser.settings/"
+const val DOWNLOADS_BASE_URL = "https://fastbrowser.downloads/"
 
 data class Bookmark(
     val title: String,
@@ -20,6 +22,48 @@ data class SavedTab(
     val title: String,
     val url: String
 )
+
+data class DownloadRecord(
+    val id: Long,
+    val systemId: Long,
+    val fileName: String,
+    val url: String,
+    var status: String,
+    var downloadedBytes: Long = 0L,
+    var totalBytes: Long = -1L,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("system_id", systemId)
+        put("file_name", fileName)
+        put("url", url)
+        put("status", status)
+        put("downloaded_bytes", downloadedBytes)
+        put("total_bytes", totalBytes)
+        put("created_at", createdAt)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): DownloadRecord? {
+            if (obj == null) return null
+            val id = obj.optLong("id", -1L)
+            val fileName = obj.optString("file_name").trim()
+            val url = obj.optString("url").trim()
+            if (id <= 0L || fileName.isEmpty() || url.isEmpty()) return null
+            return DownloadRecord(
+                id = id,
+                systemId = obj.optLong("system_id", -1L),
+                fileName = fileName,
+                url = url,
+                status = obj.optString("status", "completed"),
+                downloadedBytes = obj.optLong("downloaded_bytes", 0L),
+                totalBytes = obj.optLong("total_bytes", -1L),
+                createdAt = obj.optLong("created_at", System.currentTimeMillis())
+            )
+        }
+    }
+}
 
 data class WorkspaceData(
     val id: Long,
@@ -107,6 +151,7 @@ data class BrowserConfig(
         Bookmark("2IP", "https://2ip.ru"),
         Bookmark("Google", "https://www.google.com")
     ),
+    val downloads: MutableList<DownloadRecord> = mutableListOf(),
     val workspaces: MutableList<WorkspaceData> = mutableListOf(),
     var activeWorkspaceId: Long = 1L,
     var theme: ThemeConfig = ThemeConfig()
@@ -151,6 +196,10 @@ data class BrowserConfig(
             bmArr.put(JSONObject().put("title", bm.title).put("url", bm.url))
         }
         put("bookmarks", bmArr)
+
+        val dlArr = JSONArray()
+        downloads.forEach { dl -> dlArr.put(dl.toJson()) }
+        put("downloads", dlArr)
 
         val wsArr = JSONArray()
         workspaces.forEach { ws ->
@@ -197,6 +246,13 @@ data class BrowserConfig(
                         if (title.isNotEmpty() && url.isNotEmpty()) {
                             cfg.bookmarks.add(Bookmark(title, url))
                         }
+                    }
+                }
+
+                obj.optJSONArray("downloads")?.let { arr ->
+                    cfg.downloads.clear()
+                    for (i in 0 until arr.length()) {
+                        DownloadRecord.fromJson(arr.optJSONObject(i))?.let { cfg.downloads.add(it) }
                     }
                 }
 
@@ -377,6 +433,9 @@ object Shield {
         if (trimmed.equals(SETTINGS_SCHEME, ignoreCase = true)) {
             return SETTINGS_SCHEME
         }
+        if (trimmed.equals(DOWNLOADS_SCHEME, ignoreCase = true)) {
+            return DOWNLOADS_SCHEME
+        }
 
         var resolved = when {
             trimmed.startsWith("https://") -> trimmed
@@ -410,6 +469,7 @@ object Shield {
     fun titleFromUrl(url: String): String {
         if (url == HOME_SCHEME) return "Новая вкладка"
         if (url == SETTINGS_SCHEME) return "Настройки"
+        if (url == DOWNLOADS_SCHEME) return "Загрузки"
         return url
             .removePrefix("https://")
             .removePrefix("http://")

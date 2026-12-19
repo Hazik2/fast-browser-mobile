@@ -68,17 +68,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
-enum class PageKind { WEB, HOME, SETTINGS }
+enum class PageKind { WEB, HOME, SETTINGS, DOWNLOADS }
 
 enum class VectorGlyph {
     BACK, FORWARD, HOME, RELOAD, MENU, PLUS, CLOSE,
-    STAR_OUTLINE, STAR_FILLED, DESKTOP, FIND, SHIELD, SETTINGS, SHARE, COPY
+    STAR_OUTLINE, STAR_FILLED, DESKTOP, FIND, SHIELD, SETTINGS, SHARE, COPY, DOWNLOAD
 }
 
 data class TabItem(
@@ -468,6 +469,19 @@ class MainActivity : AppCompatActivity() {
                     lineTo(15.5f * u, 5.5f * u)
                 }, p)
             }
+            VectorGlyph.DOWNLOAD -> {
+                c.drawPath(Path().apply {
+                    moveTo(12 * u, 4 * u)
+                    lineTo(12 * u, 15 * u)
+                    moveTo(8 * u, 11 * u)
+                    lineTo(12 * u, 15 * u)
+                    lineTo(16 * u, 11 * u)
+                    moveTo(5 * u, 15.5f * u)
+                    lineTo(5 * u, 19.5f * u)
+                    lineTo(19 * u, 19.5f * u)
+                    lineTo(19 * u, 15.5f * u)
+                }, p)
+            }
         }
         return BitmapDrawable(resources, bmp)
     }
@@ -629,6 +643,7 @@ class MainActivity : AppCompatActivity() {
             when (tab.kind) {
                 PageKind.HOME -> loadInternalPage(tab, PageKind.HOME)
                 PageKind.SETTINGS -> loadInternalPage(tab, PageKind.SETTINGS)
+                PageKind.DOWNLOADS -> loadInternalPage(tab, PageKind.DOWNLOADS)
                 PageKind.WEB -> tab.webView?.reload()
             }
         }
@@ -810,6 +825,7 @@ class MainActivity : AppCompatActivity() {
                 val (kind, url) = when {
                     trimmed.isEmpty() || trimmed == HOME_SCHEME -> PageKind.HOME to HOME_SCHEME
                     trimmed == SETTINGS_SCHEME -> PageKind.SETTINGS to SETTINGS_SCHEME
+                    trimmed == DOWNLOADS_SCHEME -> PageKind.DOWNLOADS to DOWNLOADS_SCHEME
                     else -> PageKind.WEB to trimmed
                 }
                 val title = saved.title.ifBlank { Shield.titleFromUrl(url) }
@@ -943,6 +959,177 @@ class MainActivity : AppCompatActivity() {
             .start()
     }
 
+    private fun startDownload(
+        url: String,
+        userAgent: String,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        if (url.isBlank()) return
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            Toast.makeText(this, "Неподдерживаемый тип ссылки для скачивания", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val sysId = runCatching {
+            val req = DownloadManager.Request(Uri.parse(url)).apply {
+                if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+                addRequestHeader("User-Agent", userAgent)
+                CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
+                setTitle(fileName)
+                setDescription("Fast Browser")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(req)
+        }.getOrNull()
+
+        if (sysId == null) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            return
+        }
+
+        val recordId = (config.downloads.maxOfOrNull { it.id } ?: 0L) + 1L
+        config.downloads.add(
+            0,
+            DownloadRecord(
+                id = recordId,
+                systemId = sysId,
+                fileName = fileName,
+                url = url,
+                status = "running"
+            )
+        )
+        if (config.downloads.size > 100) {
+            config.downloads.removeAt(config.downloads.lastIndex)
+        }
+        BrowserStorage.save(this, config)
+        pushDownloadsUpdate()
+        Toast.makeText(this, "Скачивание: $fileName", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun syncDownloadStates() {
+        val dm = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager ?: return
+        var changed = false
+        config.downloads.forEach { dl ->
+            if (dl.systemId <= 0L) return@forEach
+            if (dl.status != "running" && dl.status != "paused") return@forEach
+            runCatching {
+                val query = DownloadManager.Query().setFilterById(dl.systemId)
+                dm.query(query)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val stIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                        val soFarIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                        val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                        if (soFarIdx >= 0) dl.downloadedBytes = cursor.getLong(soFarIdx)
+                        if (totalIdx >= 0) dl.totalBytes = cursor.getLong(totalIdx)
+                        if (stIdx >= 0) {
+                            val next = when (cursor.getInt(stIdx)) {
+                                DownloadManager.STATUS_SUCCESSFUL -> "completed"
+                                DownloadManager.STATUS_FAILED -> "failed"
+                                DownloadManager.STATUS_PAUSED -> "paused"
+                                DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING -> "running"
+                                else -> dl.status
+                            }
+                            if (next != dl.status) {
+                                dl.status = next
+                                changed = true
+                            }
+                        }
+                    } else {
+                        dl.status = "cancelled"
+                        changed = true
+                    }
+                }
+            }
+        }
+        if (changed) {
+            BrowserStorage.save(this, config)
+        }
+    }
+
+    private fun buildDownloadsJson(): String {
+        val arr = JSONArray()
+        config.downloads.forEach { arr.put(it.toJson()) }
+        return arr.toString().replace("<", "\\u003c")
+    }
+
+    private fun pushDownloadsUpdate() {
+        syncDownloadStates()
+        val json = buildDownloadsJson()
+        tabs.forEach { tab ->
+            if (tab.kind == PageKind.DOWNLOADS && tab.webView != null) {
+                tab.webView?.evaluateJavascript(
+                    "window.updateDownloads && window.updateDownloads($json);",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun cancelDownloadById(id: Long) {
+        val dl = config.downloads.find { it.id == id } ?: return
+        if (dl.systemId > 0L) {
+            val dm = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager
+            runCatching { dm?.remove(dl.systemId) }
+        }
+        dl.status = "cancelled"
+        BrowserStorage.save(this, config)
+        pushDownloadsUpdate()
+        Toast.makeText(this, "Загрузка отменена", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openDownloadById(id: Long) {
+        val dl = config.downloads.find { it.id == id } ?: return
+        val dm = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager
+        val uri = runCatching { dm?.getUriForDownloadedFile(dl.systemId) }.getOrNull()
+        val mime = runCatching { dm?.getMimeTypeForDownloadedFile(dl.systemId) }.getOrNull() ?: "*/*"
+        if (uri != null) {
+            val opened = runCatching {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(intent, "Открыть файл"))
+                true
+            }.getOrDefault(false)
+            if (opened) return
+        }
+        val fallback = runCatching {
+            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+            true
+        }.getOrDefault(false)
+        if (!fallback) {
+            Toast.makeText(this, "Файл не найден или удалён", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun removeDownloadRecord(id: Long) {
+        val dl = config.downloads.find { it.id == id } ?: return
+        if ((dl.status == "running" || dl.status == "paused") && dl.systemId > 0L) {
+            val dm = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager
+            runCatching { dm?.remove(dl.systemId) }
+        }
+        config.downloads.removeAll { it.id == id }
+        BrowserStorage.save(this, config)
+        pushDownloadsUpdate()
+    }
+
+    private fun retryDownloadById(id: Long) {
+        val dl = config.downloads.find { it.id == id } ?: return
+        val url = dl.url
+        config.downloads.removeAll { it.id == id }
+        BrowserStorage.save(this, config)
+        startDownload(url, mobileUserAgent, null, null)
+    }
+
+    private fun clearFinishedDownloads() {
+        config.downloads.removeAll { it.status != "running" && it.status != "paused" }
+        BrowserStorage.save(this, config)
+        pushDownloadsUpdate()
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebViewForTab(tabId: Long): WebView {
         val wv = WebView(this)
@@ -985,30 +1172,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            if (url.isNullOrBlank()) return@setDownloadListener
-            if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                Toast.makeText(this, "Неподдерживаемый тип ссылки для скачивания", Toast.LENGTH_SHORT).show()
-                return@setDownloadListener
-            }
-            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-            val started = runCatching {
-                val req = DownloadManager.Request(Uri.parse(url)).apply {
-                    setMimeType(mimeType)
-                    addRequestHeader("User-Agent", userAgent)
-                    CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
-                    setTitle(fileName)
-                    setDescription("Загрузка файла")
-                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                }
-                val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                dm.enqueue(req)
-                Toast.makeText(this, "Скачивание: $fileName", Toast.LENGTH_SHORT).show()
-                true
-            }.getOrDefault(false)
-            if (!started) {
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            }
+            startDownload(url.orEmpty(), userAgent.orEmpty(), contentDisposition, mimeType)
         }
 
         wv.addJavascriptInterface(JsBridge(tabId, wv), "AndroidBridge")
@@ -1034,11 +1198,14 @@ class MainActivity : AppCompatActivity() {
                 if (url == "about:blank") return false
                 if (Shield.isDangerousScheme(url)) return true
 
-                if (url == HOME_SCHEME || url == SETTINGS_SCHEME) {
+                if (url == HOME_SCHEME || url == SETTINGS_SCHEME || url == DOWNLOADS_SCHEME) {
                     navigateTab(tabId, url)
                     return true
                 }
-                if (url.startsWith(HOME_BASE_URL) || url.startsWith(SETTINGS_BASE_URL)) {
+                if (url.startsWith(HOME_BASE_URL) ||
+                    url.startsWith(SETTINGS_BASE_URL) ||
+                    url.startsWith(DOWNLOADS_BASE_URL)
+                ) {
                     return false
                 }
                 if (url.startsWith("http://")) {
@@ -1075,11 +1242,16 @@ class MainActivity : AppCompatActivity() {
                         tab.url = SETTINGS_SCHEME
                         tab.title = "Настройки"
                     }
+                    url.startsWith(DOWNLOADS_BASE_URL) -> {
+                        tab.kind = PageKind.DOWNLOADS
+                        tab.url = DOWNLOADS_SCHEME
+                        tab.title = "Загрузки"
+                    }
                     url.startsWith("about:") -> return
                     else -> {
                         tab.kind = PageKind.WEB
                         tab.url = url
-                        if (tab.title == "Новая вкладка" || tab.title == "Настройки") {
+                        if (tab.title == "Новая вкладка" || tab.title == "Настройки" || tab.title == "Загрузки") {
                             tab.title = Shield.titleFromUrl(url)
                         }
                         if (config.shieldEnabled) {
@@ -1106,6 +1278,11 @@ class MainActivity : AppCompatActivity() {
                         tab.kind = PageKind.SETTINGS
                         tab.url = SETTINGS_SCHEME
                         tab.title = "Настройки"
+                    }
+                    url.startsWith(DOWNLOADS_BASE_URL) -> {
+                        tab.kind = PageKind.DOWNLOADS
+                        tab.url = DOWNLOADS_SCHEME
+                        tab.title = "Загрузки"
                     }
                     url.startsWith("about:") -> return
                     else -> {
@@ -1205,11 +1382,23 @@ class MainActivity : AppCompatActivity() {
         val fp = SecurityCore.getSigningCertSha256(this).ifEmpty { "LOCAL" }
         val (baseUrl, html) = when (kind) {
             PageKind.SETTINGS -> SETTINGS_BASE_URL to PagesHtml.renderSettingsHtml(config, wp, settingsSection, fp)
+            PageKind.DOWNLOADS -> {
+                syncDownloadStates()
+                DOWNLOADS_BASE_URL to PagesHtml.renderDownloadsHtml(config, buildDownloadsJson())
+            }
             else -> HOME_BASE_URL to PagesHtml.renderHomeHtml(config, wp, blockedCount.get())
         }
         tab.kind = kind
-        tab.url = if (kind == PageKind.SETTINGS) SETTINGS_SCHEME else HOME_SCHEME
-        tab.title = if (kind == PageKind.SETTINGS) "Настройки" else "Новая вкладка"
+        tab.url = when (kind) {
+            PageKind.SETTINGS -> SETTINGS_SCHEME
+            PageKind.DOWNLOADS -> DOWNLOADS_SCHEME
+            else -> HOME_SCHEME
+        }
+        tab.title = when (kind) {
+            PageKind.SETTINGS -> "Настройки"
+            PageKind.DOWNLOADS -> "Загрузки"
+            else -> "Новая вкладка"
+        }
         tab.webView?.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", baseUrl)
         if (tab.id == activeTabId) {
             syncAddressBar()
@@ -1225,6 +1414,7 @@ class MainActivity : AppCompatActivity() {
         when (tab.kind) {
             PageKind.HOME -> loadInternalPage(tab, PageKind.HOME)
             PageKind.SETTINGS -> loadInternalPage(tab, PageKind.SETTINGS)
+            PageKind.DOWNLOADS -> loadInternalPage(tab, PageKind.DOWNLOADS)
             PageKind.WEB -> wv.loadUrl(tab.url)
         }
     }
@@ -1261,6 +1451,7 @@ class MainActivity : AppCompatActivity() {
             !loadImmediately -> PageKind.WEB
             resolved == HOME_SCHEME -> PageKind.HOME
             resolved == SETTINGS_SCHEME -> PageKind.SETTINGS
+            resolved == DOWNLOADS_SCHEME -> PageKind.DOWNLOADS
             else -> PageKind.WEB
         }
         val tab = TabItem(
@@ -1275,6 +1466,7 @@ class MainActivity : AppCompatActivity() {
             when (kind) {
                 PageKind.HOME -> loadInternalPage(tab, PageKind.HOME)
                 PageKind.SETTINGS -> loadInternalPage(tab, PageKind.SETTINGS)
+                PageKind.DOWNLOADS -> loadInternalPage(tab, PageKind.DOWNLOADS)
                 PageKind.WEB -> tab.webView?.loadUrl(resolved)
             }
         }
@@ -1324,6 +1516,7 @@ class MainActivity : AppCompatActivity() {
         when (target) {
             HOME_SCHEME -> loadInternalPage(tab, PageKind.HOME)
             SETTINGS_SCHEME -> loadInternalPage(tab, PageKind.SETTINGS)
+            DOWNLOADS_SCHEME -> loadInternalPage(tab, PageKind.DOWNLOADS)
             else -> {
                 tab.kind = PageKind.WEB
                 tab.url = target
@@ -1352,9 +1545,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openOrFocusDownloads() {
+        val existing = tabs.find { it.workspaceId == activeWorkspaceId && it.kind == PageKind.DOWNLOADS }
+        if (existing != null) {
+            activeTabId = existing.id
+            ensureTabLoaded(existing.id)
+            loadInternalPage(existing, PageKind.DOWNLOADS)
+            persistSession()
+            updateVisibleTab()
+        } else {
+            openNewTab(DOWNLOADS_SCHEME)
+        }
+    }
+
     private fun rerenderInternalTabs() {
         tabs.forEach { tab ->
-            if (tab.webView != null && (tab.kind == PageKind.HOME || tab.kind == PageKind.SETTINGS)) {
+            if (tab.webView != null && tab.kind != PageKind.WEB) {
                 loadInternalPage(tab, tab.kind)
             }
         }
@@ -1383,6 +1589,9 @@ class MainActivity : AppCompatActivity() {
         menuOverlay.animate().setListener(null)
         menuOverlay.animate().cancel()
         menuOverlay.removeAllViews()
+
+        syncDownloadStates()
+        val activeDlCount = config.downloads.count { it.status == "running" || it.status == "paused" }
 
         val tab = activeTab() ?: return
         val accentHex = config.accentColor
@@ -1581,6 +1790,14 @@ class MainActivity : AppCompatActivity() {
             MenuTile(VectorGlyph.SETTINGS, "Настройки", false) {
                 hideMenuOverlay()
                 openOrFocusSettings("appearance")
+            },
+            MenuTile(
+                VectorGlyph.DOWNLOAD,
+                if (activeDlCount > 0) "Загрузки ($activeDlCount)" else "Загрузки",
+                activeDlCount > 0
+            ) {
+                hideMenuOverlay()
+                openOrFocusDownloads()
             }
         )
 
@@ -1594,9 +1811,9 @@ class MainActivity : AppCompatActivity() {
             }
             rowItems.forEachIndexed { colIdx, item ->
                 val tileView = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                    orientation = if (rowItems.size == 1) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    setPadding(dp(6), dp(12), dp(6), dp(12))
+                    setPadding(dp(8), dp(12), dp(8), dp(12))
                     background = makeRipplePill(
                         if (item.active) "#1e1e2d" else "#16161f",
                         if (item.active) accentHex else "#262634",
@@ -1617,13 +1834,13 @@ class MainActivity : AppCompatActivity() {
                 }
                 val tv = TextView(this).apply {
                     text = item.title
-                    textSize = 11f
-                    typeface = if (item.active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                    setTextColor(if (item.active) Color.WHITE else Color.parseColor("#cbd5e1"))
+                    textSize = if (rowItems.size == 1) 13f else 11f
+                    typeface = if (item.active || rowItems.size == 1) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    setTextColor(if (item.active || rowItems.size == 1) Color.WHITE else Color.parseColor("#cbd5e1"))
                     gravity = Gravity.CENTER
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, dp(6), 0, 0)
+                    if (rowItems.size == 1) setPadding(dp(8), 0, 0, 0) else setPadding(0, dp(6), 0, 0)
                 }
                 tileView.addView(iv)
                 tileView.addView(tv)
@@ -2056,7 +2273,10 @@ class MainActivity : AppCompatActivity() {
         fun postMessage(rawJson: String) {
             runOnUiThread {
                 val cur = webView.url.orEmpty()
-                if (!cur.startsWith(HOME_BASE_URL) && !cur.startsWith(SETTINGS_BASE_URL)) {
+                if (!cur.startsWith(HOME_BASE_URL) &&
+                    !cur.startsWith(SETTINGS_BASE_URL) &&
+                    !cur.startsWith(DOWNLOADS_BASE_URL)
+                ) {
                     return@runOnUiThread
                 }
                 handleJsCommand(tabId, rawJson)
@@ -2071,6 +2291,13 @@ class MainActivity : AppCompatActivity() {
         when (obj.optString("action")) {
             "navigate" -> navigateTab(tabId, obj.optString("url"))
             "open_settings" -> openOrFocusSettings(obj.optString("section", "appearance"))
+            "open_downloads" -> openOrFocusDownloads()
+            "refresh_downloads" -> pushDownloadsUpdate()
+            "cancel_download" -> cancelDownloadById(obj.optLong("id", -1L))
+            "open_download" -> openDownloadById(obj.optLong("id", -1L))
+            "remove_download" -> removeDownloadRecord(obj.optLong("id", -1L))
+            "retry_download" -> retryDownloadById(obj.optLong("id", -1L))
+            "clear_downloads" -> clearFinishedDownloads()
             "set_settings_section" -> {
                 settingsSection = obj.optString("section", "appearance")
             }
